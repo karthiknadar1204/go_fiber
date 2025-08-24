@@ -1,0 +1,848 @@
+
+```go
+app.Get("/orders/code/:orderCode", func(ctx *fiber.Ctx) error {
+    fmt.Printf("Your correlationId is %v", ctx.Locals("correlationId"))
+
+    return ctx.SendString("This is your order Code: " + ctx.Params("orderCode"))
+})
+```
+
+---
+
+### 1. What is `ctx` here?
+
+* `ctx` is short for **context**.
+* Specifically, it’s of type `*fiber.Ctx` (a pointer to a Fiber context).
+* This context object is passed into every request handler by Fiber and represents **everything about the current HTTP request/response**.
+
+So, with `ctx`, you can:
+
+* Read request data (params, query strings, headers, body, cookies, etc.)
+* Set response data (status, headers, JSON, text, files, etc.)
+* Store/retrieve local values for the lifetime of the request (`ctx.Locals`).
+
+---
+
+### 2. What is `func(ctx *fiber.Ctx) error`?
+
+This is the **handler function signature** for a route in Fiber.
+
+* `ctx *fiber.Ctx` → the request/response context (explained above).
+* `error` → the return type; handlers in Fiber always return an error.
+
+  * If you return `nil`, it means success.
+  * If you return an error, Fiber can catch it and handle/log it.
+
+So here you’re writing an **anonymous function** (also called a closure) that Fiber will call whenever a request hits the route `/orders/code/:orderCode`.
+
+---
+
+### 3. What is `ctx.Params("orderCode")`?
+
+Fiber supports **route parameters** using the `:` prefix in your route path:
+
+```go
+"/orders/code/:orderCode"
+```
+
+* The `:orderCode` part is a **dynamic parameter**.
+* If someone requests `/orders/code/ABC123`, then `ctx.Params("orderCode")` will return `"ABC123"`.
+* If the route was `/orders/code/999`, then `ctx.Params("orderCode")` would return `"999"`.
+
+So `ctx.Params("<name>")` lets you extract path parameters.
+
+---
+
+### Putting it together:
+
+When someone requests:
+
+```
+GET /orders/code/XYZ789
+```
+
+* Fiber matches the route `/orders/code/:orderCode`.
+* It runs your handler `func(ctx *fiber.Ctx) error`.
+* Inside:
+
+  * `ctx.Locals("correlationId")` gets some value stored earlier in middleware (e.g., a request ID for logging).
+  * `ctx.Params("orderCode")` → `"XYZ789"`.
+  * `ctx.SendString("This is your order Code: " + "XYZ789")` sends back a plain text response.
+
+So the response will be:
+
+```
+This is your order Code: XYZ789
+```
+
+---
+
+
+
+
+
+
+
+Perfect 👍 you’re now looking at a **POST request handler** with a request body that is parsed into a Go struct. Let’s go through this carefully:
+
+---
+
+### Code:
+
+```go
+app.Post("/orders", func(ctx *fiber.Ctx) error {
+    var request CreateOrderRequest
+    err := ctx.BodyParser(&request)
+    if err != nil {
+        return err
+    }
+})
+
+type CreateOrderRequest struct {
+    ShipmentNumber string `json:"shipmentNumber" validate:"required"`
+    CountryCode    string `json:"countryCode" validate:"required,len=2"`
+    Age            int    `json:"age" validate:"required,oldAge"`
+}
+```
+
+---
+
+### 1. Route definition
+
+```go
+app.Post("/orders", func(ctx *fiber.Ctx) error {
+```
+
+* This defines a **POST route** at `/orders`.
+* Whenever a client sends a `POST /orders` request, this handler runs.
+
+---
+
+### 2. `var request CreateOrderRequest`
+
+* You create a variable `request` of type `CreateOrderRequest` (a struct you defined below).
+* This struct is where the incoming request body will be mapped.
+
+---
+
+### 3. `ctx.BodyParser(&request)`
+
+* `BodyParser` is a Fiber method that takes the request body (usually JSON) and **maps it into a Go struct**.
+* You pass `&request` (a pointer), so Fiber can fill its fields.
+* Example: if a client sends this JSON:
+
+```json
+{
+  "shipmentNumber": "SN123",
+  "countryCode": "US",
+  "age": 65
+}
+```
+
+Fiber will populate your struct like this:
+
+```go
+request := CreateOrderRequest{
+    ShipmentNumber: "SN123",
+    CountryCode: "US",
+    Age: 65,
+}
+```
+
+* If parsing fails (e.g., malformed JSON), `ctx.BodyParser` returns an error.
+
+---
+
+### 4. The Struct & Tags
+
+```go
+type CreateOrderRequest struct {
+    ShipmentNumber string `json:"shipmentNumber" validate:"required"`
+    CountryCode    string `json:"countryCode" validate:"required,len=2"`
+    Age            int    `json:"age" validate:"required,oldAge"`
+}
+```
+
+This is your **request model**.
+
+The **struct tags** (the text inside backticks `` `...` ``) have special meanings:
+
+1. **`json:"shipmentNumber"`**
+
+   * Tells Go’s JSON parser to map the JSON field `"shipmentNumber"` into the struct field `ShipmentNumber`.
+   * Without this, Go would expect `"ShipmentNumber"` (capitalized) instead.
+
+2. **`validate:"required"`**
+
+   * This is used with a validation library (commonly [`go-playground/validator`](https://github.com/go-playground/validator)).
+   * It means the field **must be present** and not empty.
+
+3. **`validate:"len=2"`**
+
+   * Specific to `CountryCode`. It means the field must be exactly 2 characters long (like `"US"`, `"IN"`, `"FR"`).
+
+4. **`validate:"oldAge"`**
+
+   * This looks like a **custom validation rule** you or someone else defined.
+   * By default, validator doesn’t have `oldAge`.
+   * Probably you defined a rule like “Age must be ≥ 60” or some other logic.
+
+---
+
+### 5. The Flow
+
+1. Client sends a `POST` request with JSON body.
+2. `ctx.BodyParser(&request)` parses JSON → struct.
+3. You can then validate the struct fields using the validation library.
+4. If valid → proceed (e.g., save order in DB).
+   If invalid → return an error.
+
+---
+
+### Example in Action
+
+**Request:**
+
+```http
+POST /orders
+Content-Type: application/json
+
+{
+  "shipmentNumber": "ABC123",
+  "countryCode": "IN",
+  "age": 70
+}
+```
+
+**Go side after `ctx.BodyParser(&request)`:**
+
+```go
+request.ShipmentNumber == "ABC123"
+request.CountryCode == "IN"
+request.Age == 70
+```
+
+If validation runs:
+
+* ✅ `ShipmentNumber` is present → ok.
+* ✅ `CountryCode` has length 2 → ok.
+* ✅ `Age` passes `oldAge` rule → ok.
+
+---
+
+
+
+
+
+
+
+
+### Middleware in Fiber
+
+Middleware is just a function that runs **before your actual route handler**.
+In Fiber (similar to Express), when you write:
+
+```go
+app.Use(func(ctx *fiber.Ctx) error {
+    fmt.Println("You have called " + string(ctx.Request().RequestURI()))
+    return ctx.Next()
+})
+```
+
+* `app.Use(...)` registers a middleware for **all routes** (globally).
+* For **every incoming request**:
+
+  1. Fiber runs this middleware first.
+  2. `fmt.Println(...)` executes → logs the request path.
+  3. `ctx.Next()` tells Fiber: *“okay, continue to the next middleware or route handler”*.
+
+     * If you don’t call `ctx.Next()`, the chain stops here (no further handler is executed).
+
+---
+
+### Example Flow
+
+Suppose you have:
+
+```go
+app.Use(func(ctx *fiber.Ctx) error {
+    fmt.Println("Logging middleware")
+    return ctx.Next()
+})
+
+app.Get("/hello", func(ctx *fiber.Ctx) error {
+    return ctx.SendString("Hello World")
+})
+```
+
+When a request comes to `GET /hello`:
+
+1. Fiber runs middleware:
+
+   * Prints: `Logging middleware`
+   * Calls `ctx.Next()`
+2. Fiber then calls the `/hello` handler:
+
+   * Responds with `"Hello World"`
+
+---
+
+### If you remove `ctx.Next()`
+
+```go
+app.Use(func(ctx *fiber.Ctx) error {
+    fmt.Println("Logging middleware")
+    return ctx.SendString("Blocked!")
+})
+```
+
+* The middleware itself sends a response.
+* Fiber **won’t call the `/hello` handler**.
+* Response will be `"Blocked!"`.
+
+---
+
+✅ So yes: **for every incoming request, it will always pass through this middleware first**, unless you register it on a specific route instead of globally.
+
+---
+
+
+Yes ✅ this is also a **middleware** — but applied only to a specific route (`/orders/code/:orderCode`) instead of all routes.
+
+Let’s go line by line:
+
+---
+
+### Code
+
+```go
+app.Use("/orders/code/:orderCode", func(ctx *fiber.Ctx) error {
+    correlationId := ctx.Get("x-correlationid")
+
+    if correlationId == "" {
+        return ctx.Status(fiber.StatusBadRequest).JSON("CorrelationId is mandatory")
+    }
+
+    _, err := uuid.Parse(correlationId)
+
+    if err != nil {
+        return ctx.Status(fiber.StatusBadRequest).JSON("CorrelationId is not a guid")
+    }
+
+    ctx.Locals("correlationId", correlationId)
+    return ctx.Next()
+})
+```
+
+---
+
+### 1. `app.Use("/orders/code/:orderCode", ...)`
+
+* `app.Use` with a **path prefix** registers middleware only for matching routes.
+* So this middleware runs **only** when the incoming request path matches `/orders/code/:orderCode` (like `/orders/code/123`).
+* It won’t run for `/orders`, `/orders/list`, etc.
+
+---
+
+### 2. `correlationId := ctx.Get("x-correlationid")`
+
+* `ctx.Get("<header-name>")` retrieves a **request header**.
+* Here it checks for a custom header called `x-correlationid`.
+  Example request:
+
+  ```http
+  GET /orders/code/123
+  x-correlationid: f47ac10b-58cc-4372-a567-0e02b2c3d479
+  ```
+
+---
+
+### 3. Validation checks
+
+* **If header missing**:
+
+  ```go
+  if correlationId == "" {
+      return ctx.Status(fiber.StatusBadRequest).JSON("CorrelationId is mandatory")
+  }
+  ```
+
+  → Returns `400 Bad Request` with the message `"CorrelationId is mandatory"`.
+
+* **If header is not a valid UUID**:
+
+  ```go
+  _, err := uuid.Parse(correlationId)
+  if err != nil {
+      return ctx.Status(fiber.StatusBadRequest).JSON("CorrelationId is not a guid")
+  }
+  ```
+
+  → Returns `400 Bad Request` with `"CorrelationId is not a guid"`.
+
+So it enforces that `x-correlationid` must be present **and** must be a valid UUID.
+
+---
+
+### 4. `ctx.Locals("correlationId", correlationId)`
+
+* If validation passes, the middleware **stores the correlation ID** inside the context (locals storage).
+* `ctx.Locals(key, value)` sets a temporary value that lives only for the lifetime of this request.
+* Later, any handler or other middleware can access it using:
+
+  ```go
+  ctx.Locals("correlationId")
+  ```
+
+---
+
+### 5. `return ctx.Next()`
+
+* After validation + storage, it calls `ctx.Next()` to continue to the **next handler in the chain** (the actual route handler for `/orders/code/:orderCode`).
+
+---
+
+### ✅ In plain English
+
+This middleware acts like a **request validator** for `/orders/code/:orderCode`:
+
+1. It checks that the request has a header `x-correlationid`.
+2. Ensures that header is a valid UUID.
+3. Stores the correlation ID in the context so route handlers can use it.
+4. If validation fails → respond with `400 Bad Request`.
+   If it passes → continue to the route handler.
+
+---
+
+### Example Flow
+
+**Request (valid):**
+
+```http
+GET /orders/code/123
+x-correlationid: f47ac10b-58cc-4372-a567-0e02b2c3d479
+```
+
+* Middleware runs → validates correlation ID → stores it.
+* Route handler runs → can retrieve it via `ctx.Locals("correlationId")`.
+
+**Request (invalid):**
+
+```http
+GET /orders/code/123
+```
+
+* No `x-correlationid` header → Middleware stops request → Returns:
+
+  ```json
+  "CorrelationId is mandatory"
+  ```
+
+---
+
+Perfect 👍 let’s continue with your `/orders/code/:orderCode` example and see how the **route handler** can actually use the `correlationId` that your middleware stored.
+
+---
+
+### Middleware (from your code)
+
+```go
+app.Use("/orders/code/:orderCode", func(ctx *fiber.Ctx) error {
+    correlationId := ctx.Get("x-correlationid")
+
+    if correlationId == "" {
+        return ctx.Status(fiber.StatusBadRequest).JSON("CorrelationId is mandatory")
+    }
+
+    _, err := uuid.Parse(correlationId)
+    if err != nil {
+        return ctx.Status(fiber.StatusBadRequest).JSON("CorrelationId is not a guid")
+    }
+
+    ctx.Locals("correlationId", correlationId) // store it for later
+    return ctx.Next()
+})
+```
+
+This guarantees that any request hitting `/orders/code/:orderCode` will:
+
+1. Have a valid `x-correlationid` header.
+2. Store that correlation ID into `ctx.Locals("correlationId")`.
+
+---
+
+### Route Handler
+
+```go
+app.Get("/orders/code/:orderCode", func(ctx *fiber.Ctx) error {
+    // Retrieve correlationId from locals (set by middleware)
+    correlationId := ctx.Locals("correlationId")
+
+    // Get orderCode from the URL path parameter
+    orderCode := ctx.Params("orderCode")
+
+    // You can now log, trace, or return it
+    fmt.Printf("Request with correlationId %v for order %v\n", correlationId, orderCode)
+
+    return ctx.JSON(fiber.Map{
+        "orderCode":     orderCode,
+        "correlationId": correlationId,
+        "status":        "success",
+    })
+})
+```
+
+---
+
+### Example Request (valid)
+
+```http
+GET /orders/code/ABC123
+x-correlationid: f47ac10b-58cc-4372-a567-0e02b2c3d479
+```
+
+### Middleware output
+
+* Validates correlationId.
+* Stores it in `ctx.Locals`.
+
+### Route handler response
+
+```json
+{
+  "orderCode": "ABC123",
+  "correlationId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+  "status": "success"
+}
+```
+
+---
+
+✅ This pattern is **super common in real-world APIs**:
+
+* Middleware validates request headers (like correlation ID, auth token, API key, etc.).
+* If valid → middleware puts it into `ctx.Locals(...)`.
+* Route handlers later retrieve it for logging, tracing, or authorization.
+
+---
+
+Great point 🙌 let’s break this into **two parts**:
+
+1. **What exactly `ctx.Locals` is in Fiber**
+2. **An authentication middleware example using JWTs**
+
+---
+
+## 1. What is `ctx.Locals` exactly?
+
+👉 Think of `ctx.Locals` as a **per-request storage bag** (like a map/dictionary) that lives only during the lifecycle of **one HTTP request**.
+
+* When a request comes in, Fiber creates a new `ctx` object.
+* You can use `ctx.Locals(key, value)` to store values on it.
+* Later, in the same request chain (other middleware or the final route handler), you can fetch them back with `ctx.Locals(key)`.
+* Once the request ends, all data in `ctx.Locals` is discarded.
+
+It’s **not like browser LocalStorage** (which persists between requests).
+Instead, it’s more like **temporary scratch space for the current request only**.
+
+### Analogy
+
+Imagine each request carries a **backpack**:
+
+* Middleware can drop useful things (like `correlationId`, `userId`) into the backpack.
+* The route handler later opens the backpack and uses those things.
+* When the request finishes, the backpack is thrown away.
+
+---
+
+## 2. Authentication Middleware Example with JWT
+
+Let’s say you want to secure routes with a JWT token in the `Authorization` header.
+
+### Middleware
+
+```go
+import (
+    "github.com/gofiber/fiber/v2"
+    "github.com/golang-jwt/jwt/v5"
+)
+
+var jwtSecret = []byte("supersecret") // your secret key
+
+func AuthMiddleware(ctx *fiber.Ctx) error {
+    tokenString := ctx.Get("Authorization") // e.g., "Bearer <jwt>"
+
+    if tokenString == "" {
+        return ctx.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+            "error": "Missing Authorization header",
+        })
+    }
+
+    // Remove "Bearer " prefix
+    if len(tokenString) > 7 && tokenString[:7] == "Bearer " {
+        tokenString = tokenString[7:]
+    }
+
+    // Parse token
+    token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+        return jwtSecret, nil
+    })
+    if err != nil || !token.Valid {
+        return ctx.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+            "error": "Invalid or expired token",
+        })
+    }
+
+    // Extract claims (example assumes "userId" was inside the token)
+    claims := token.Claims.(jwt.MapClaims)
+    userId := claims["userId"].(string)
+
+    // Store userId in ctx.Locals for later use
+    ctx.Locals("userId", userId)
+
+    return ctx.Next()
+}
+```
+
+---
+
+### Route Handler Using `ctx.Locals`
+
+```go
+app.Get("/profile", AuthMiddleware, func(ctx *fiber.Ctx) error {
+    // Retrieve userId set by AuthMiddleware
+    userId := ctx.Locals("userId").(string)
+
+    return ctx.JSON(fiber.Map{
+        "message": "Welcome to your profile!",
+        "userId":  userId,
+    })
+})
+```
+
+---
+
+### Example Request
+
+```http
+GET /profile
+Authorization: Bearer <valid-jwt-token>
+```
+
+* Middleware runs: verifies JWT → extracts `userId` → puts it into `ctx.Locals("userId")`.
+* Handler runs: retrieves `userId` → responds with profile info.
+
+**Response:**
+
+```json
+{
+  "message": "Welcome to your profile!",
+  "userId": "12345"
+}
+```
+
+---
+
+✅ So to emphasize:
+
+* `ctx.Locals` = **per-request storage (like a temporary map)**.
+* Used to pass data between middleware and handlers.
+* **NOT persistent** across multiple requests like cookies, sessions, or localStorage.
+
+---
+
+Perfect 🙌 — this is where a lot of beginners get confused, so let’s carefully compare **`ctx.Locals` vs Cookies vs Sessions** in Fiber.
+
+---
+
+## 🔹 1. `ctx.Locals`
+
+* **Scope**: 🚫 Only lives for the **lifetime of a single request**.
+* **Storage type**: In-memory (a `map[string]interface{}` attached to the request context).
+* **Use case**: Passing data between middleware and handlers in the same request.
+
+👉 Example:
+
+```go
+app.Use(func(ctx *fiber.Ctx) error {
+    ctx.Locals("userId", "12345") // put in the backpack
+    return ctx.Next()
+})
+
+app.Get("/profile", func(ctx *fiber.Ctx) error {
+    userId := ctx.Locals("userId").(string) // read from the backpack
+    return ctx.SendString("Profile of user " + userId)
+})
+```
+
+* Works only for this one request.
+* Next request starts with a fresh, empty `ctx.Locals`.
+
+---
+
+## 🔹 2. Cookies
+
+* **Scope**: Persist between requests (stored in the client’s browser and sent with every request).
+* **Storage type**: Stored client-side, in the browser.
+* **Use case**: Store small bits of data (session IDs, preferences).
+
+👉 Example:
+
+```go
+// Set a cookie
+app.Get("/set-cookie", func(ctx *fiber.Ctx) error {
+    ctx.Cookie(&fiber.Cookie{
+        Name:  "lang",
+        Value: "en",
+    })
+    return ctx.SendString("Cookie set!")
+})
+
+// Read a cookie
+app.Get("/get-cookie", func(ctx *fiber.Ctx) error {
+    lang := ctx.Cookies("lang")
+    return ctx.SendString("Language is " + lang)
+})
+```
+
+* If client visits `/set-cookie` → Fiber tells browser "set cookie lang=en".
+* Next time client requests `/get-cookie`, browser automatically sends `Cookie: lang=en`.
+
+---
+
+## 🔹 3. Sessions
+
+* **Scope**: Persist between requests, **but stored server-side**.
+* **Storage type**: Stored in memory/Redis/DB on the server. Client only gets a session ID cookie.
+* **Use case**: Store more secure, larger, or sensitive data (like user authentication state).
+
+👉 Example with Fiber’s session middleware:
+
+```go
+import "github.com/gofiber/fiber/v2/middleware/session"
+
+store := session.New() // default in-memory store
+
+app.Get("/login", func(ctx *fiber.Ctx) error {
+    sess, _ := store.Get(ctx)
+    sess.Set("userId", "12345") // save userId in session
+    sess.Save()
+    return ctx.SendString("Logged in!")
+})
+
+app.Get("/profile", func(ctx *fiber.Ctx) error {
+    sess, _ := store.Get(ctx)
+    userId := sess.Get("userId")
+    if userId == nil {
+        return ctx.Status(fiber.StatusUnauthorized).SendString("Not logged in")
+    }
+    return ctx.SendString("Welcome back, user " + userId.(string))
+})
+```
+
+* First request: `/login` sets session userId = `12345`.
+* Fiber sends a cookie like `session_id=abcd1234`.
+* Next request: browser sends back `session_id=abcd1234`.
+* Fiber uses it to look up stored data (`userId=12345`).
+
+---
+
+## ✅ Quick Comparison Table
+
+| Feature            | `ctx.Locals` (per request) | Cookies (client-side)   | Sessions (server-side)     |
+| ------------------ | -------------------------- | ----------------------- | -------------------------- |
+| Lifetime           | Single request only        | Persist across requests | Persist across requests    |
+| Stored where?      | In-memory (request ctx)    | Browser/client          | Server (RAM/DB/Redis)      |
+| Visible to client? | No                         | Yes (can be modified)   | No (client only sees ID)   |
+| Use case           | Middleware-to-handler data | Small prefs, tokens     | Login state, shopping cart |
+
+---
+
+👉 Rule of thumb:
+
+* Use **`ctx.Locals`** → when you only need to pass data around **inside one request**.
+* Use **Cookies** → when you want **client-controlled persistence** (like theme = dark mode).
+* Use **Sessions** → when you want **server-controlled persistence** (like login/auth state).
+
+---
+
+Ah! This one is simple but very important. ✅
+
+---
+
+### `app.Use(recover.New())` in Fiber
+
+* This is **middleware that automatically recovers from panics** in your Go application.
+* `recover` is part of Fiber’s middleware package: `github.com/gofiber/fiber/v2/middleware/recover`.
+
+---
+
+### Why it’s needed
+
+In Go, if your code **panics** (like a runtime error: nil pointer dereference, index out of range, etc.), by default your program **crashes and stops running**.
+
+Fiber’s `recover` middleware **catches these panics** so:
+
+1. Your app doesn’t crash.
+2. Fiber can return a **500 Internal Server Error** to the client.
+3. You can optionally log the panic for debugging.
+
+---
+
+### Example
+
+```go
+import (
+    "fmt"
+    "github.com/gofiber/fiber/v2"
+    "github.com/gofiber/fiber/v2/middleware/recover"
+)
+
+func main() {
+    app := fiber.New()
+
+    // Add recover middleware
+    app.Use(recover.New())
+
+    app.Get("/panic", func(ctx *fiber.Ctx) error {
+        panic("Oh no! Something went wrong")
+    })
+
+    app.Listen(":3000")
+}
+```
+
+**Behavior:**
+
+* Without `recover.New()`: visiting `/panic` crashes your whole server.
+* With `recover.New()`: visiting `/panic` returns `500 Internal Server Error`, server keeps running, and the panic is logged.
+
+---
+
+### Optional: Custom Panic Logging
+
+You can also provide a handler to log panics nicely:
+
+```go
+app.Use(recover.New(recover.Config{
+    Handler: func(ctx *fiber.Ctx, err error) {
+        fmt.Println("Recovered from panic:", err)
+        ctx.Status(500).SendString("Something went wrong")
+    },
+}))
+```
+
+* This lets you customize the response or logging when a panic happens.
+
+---
+
+✅ **TL;DR:**
+`app.Use(recover.New())` = middleware that **prevents your server from crashing** if something panics in your route or other middleware.
+
+---
+
+
+
+
+
+
